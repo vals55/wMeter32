@@ -8,7 +8,7 @@
 /* Версия формата структуры. Менять при любом изменении settings_t. */
 #define SETTINGS_VERSION 1
 
-#define FIRMWARE_VERSION "0.1"
+#define FIRMWARE_VERSION "0.2"
 #define HARDWARE_VERSION "0.1"
 #define BRAND_NAME "wMeter32"
 /* В имени хоста нельзя использовать точку, поэтому версия прошивки в него не входит */
@@ -47,6 +47,7 @@
 #define DEFAULT_LITERS_PER_PULSE 10   /* вес импульса геркона, литров (1 или 10) */
 #define DEFAULT_DEBOUNCE_MS      30   /* устойчивое замыкание геркона */
 #define DEFAULT_REARM_MS         150  /* устойчивое размыкание для взвода */
+#define DEFAULT_DIAG_PERIOD_S    300  /* период диагностики MQTT (RSSI, настройки) */
 
 typedef struct {
     uint8_t  version;
@@ -72,8 +73,8 @@ typedef struct {
     uint32_t liters_per_pulse;   /* 1..1000 */
     uint16_t debounce_ms;        /* 5..1000 */
     uint16_t rearm_ms;           /* 10..5000, не меньше debounce_ms */
-    /* Период публикации в MQTT */
-    uint16_t report_period_s;    /* 60..3600 */
+    /* Период диагностики MQTT: RSSI и текущие значения настроек. Литры уходят сразу по импульсу. */
+    uint16_t diag_period_s;      /* 60..3600 */
     /* Статистика (HTTP POST JSON) */
     char     stats_uri[STATS_URI_LEN];  /* пусто = передача выключена */
     uint32_t stats_period_s;            /* 60..86400 */

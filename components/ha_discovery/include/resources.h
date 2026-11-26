@@ -25,7 +25,7 @@ static const char u_l[]         = "L";
 static const char n_debounce[]  = "Reed debounce";
 static const char n_rearm[]     = "Reed rearm";
 static const char u_ms[]        = "ms";
-static const char n_mqtt_per[]  = "MQTT send period";
+static const char n_diag_per[]  = "MQTT diag period";
 static const char n_stat_per[]  = "Stat send period";
 static const char u_sec[]       = "s";
 static const char n_rssi[]      = "RSSI";
@@ -37,7 +37,7 @@ static const char i_set_total[] = "set_total";
 static const char i_lpp[]       = "liters_per_pulse";
 static const char i_debounce[]  = "debounce";
 static const char i_rearm[]     = "rearm";
-static const char i_mqtt_per[]  = "mqtt_period";
+static const char i_diag_per[]  = "diag_period";
 static const char i_stat_per[]  = "stat_period";
 static const char i_rssi[]      = "rssi";
 static const char i_mac[]       = "mac";
@@ -65,7 +65,7 @@ static const char *const GENERAL_ENTITIES[][MQTT_PARAM_COUNT] = {
     {s_number,  n_lpp,       i_lpp,       "",             "",          u_l,      cat_conf,  icon_counter},
     {s_number,  n_debounce,  i_debounce,  "",             d_duration,  u_ms,     cat_conf,  icon_reed},
     {s_number,  n_rearm,     i_rearm,     "",             d_duration,  u_ms,     cat_conf,  icon_reed},
-    {s_number,  n_mqtt_per,  i_mqtt_per,  "",             d_duration,  u_sec,    cat_conf,  icon_period},
+    {s_number,  n_diag_per,  i_diag_per,  "",             d_duration,  u_sec,    cat_conf,  icon_period},
     {s_number,  n_stat_per,  i_stat_per,  "",             d_duration,  u_sec,    cat_conf,  icon_period},
     {s_sensor,  n_rssi,      i_rssi,      c_measurement,  d_rssi,      u_rssi,   cat_diag,  icon_rssi},
 };
@@ -83,6 +83,6 @@ static const number_limits_t NUMBER_LIMITS[] = {
     {"liters_per_pulse", 1, 1000, 1},
     {"debounce",         5, 1000, 1},
     {"rearm",            10, 5000, 1},
-    {"mqtt_period",      60, 3600, 1},
+    {"diag_period",      60, 3600, 1},
     {"stat_period",      60, 86400, 1},
 };

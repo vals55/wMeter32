@@ -11,6 +11,12 @@ Wi-Fi + captive portal, MQTT + Home Assistant discovery, NTP, OTA, восста�
 
 Тест автомата на ПК: `gcc -I components/water_counter/include test/test_reed_fsm.c components/water_counter/reed_fsm.c -o t && ./t`
 
+## Что уходит в MQTT
+- По импульсу: только `water/state` (м³) и `water/attributes` (`liters`, `liters_per_pulse`), и только если литры изменились.
+- Расход `flow`: только при изменении значения (точность 0.1 л/мин).
+- Диагностика (RSSI с атрибутами и текущие значения настроек): при подключении, после команды из HA и раз в
+  "MQTT diag period" (по умолчанию 300 с, 60..3600).
+
 ## Выводы (board_config.h)
 - Геркон: GPIO4 и GND (внутренняя подтяжка; RC 100 Ом + 100 нФ у входа).
 - Кнопка портала: GPIO0 (BOOT), удержание 3 с.

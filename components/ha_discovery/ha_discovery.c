@@ -6,7 +6,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -27,8 +26,19 @@ static const char *TAG = "ha";
    Основа учёта - литры. Основной сенсор "Total" (м3, отображение) публикуется в <base>/water/state, а его
    атрибуты (JSON, retained) в <base>/water/attributes: {"liters":N,"liters_per_pulse":W}.
    Число литров из атрибутов используется для восстановления счётчика после перезагрузки (как в eMeter32).
-   Публикация: на каждое изменение показаний (импульс, коррекция) и по периоду report_period_s.
+
+   Что и когда уходит в MQTT:
+   - по импульсу (изменению литров): только water/state и water/attributes; публикуется лишь если литры
+     отличаются от уже опубликованных;
+   - расход (flow): только когда его значение (с точностью 0.1 л/мин) изменилось;
+   - диагностика (RSSI с атрибутами и текущие значения number-настроек): при подключении к брокеру,
+     после команды из HA и раз в diag_period_s (по умолчанию 300 с).
    "Set total" - только команда из HA (м3 с точностью 0.001 = 1 литр): состояние не публикуется, сущность optimistic. */
+
+static bool s_pub_have;             /* литры уже опубликованы после (пере)подключения */
+static uint32_t s_pub_liters;
+static bool s_flow_have;
+static int32_t s_pub_flow_x10;
 
 /* ---------- JSON-строитель ---------- */
 
@@ -89,24 +99,9 @@ static void fmt_m3(uint32_t liters, char *out, size_t n) {
 
 /* ---------- Значения ---------- */
 
+/* Значения диагностики и настроек (не литры и не расход) */
 static bool get_general(const char *id, char *out, size_t n) {
     const settings_t *c = settings_get();
-    water_counter_data_t d;
-    if (!strcmp(id, i_water)) {
-        if (water_counter_get(&d) != ESP_OK || !d.restored) {
-            return false;
-        }
-        fmt_m3(d.total_l, out, n);
-        return true;
-    }
-    if (!strcmp(id, i_flow)) {
-        if (water_counter_get(&d) != ESP_OK) {
-            return false;
-        }
-        snprintf(out, n, "%.1f", d.flow_lpm);
-        return true;
-    }
-    /* i_set_total: состояния нет, значение задаётся только из HA */
     if (!strcmp(id, i_lpp)) {
         snprintf(out, n, "%lu", (unsigned long)c->liters_per_pulse);
         return true;
@@ -119,8 +114,8 @@ static bool get_general(const char *id, char *out, size_t n) {
         snprintf(out, n, "%u", (unsigned)c->rearm_ms);
         return true;
     }
-    if (!strcmp(id, i_mqtt_per)) {
-        snprintf(out, n, "%u", (unsigned)c->report_period_s);
+    if (!strcmp(id, i_diag_per)) {
+        snprintf(out, n, "%u", (unsigned)c->diag_period_s);
         return true;
     }
     if (!strcmp(id, i_stat_per)) {
@@ -181,12 +176,15 @@ static void publish_rssi_attributes(void) {
     mqtt_mgr_publish(t, buf, 0, true);
 }
 
-/* Состояние и атрибуты основного сенсора */
-static void publish_water(void) {
+/* Литры: water/state и water/attributes. force = публиковать даже если литры не изменились */
+static void publish_liters(bool force) {
     char v[40], buf[96], t[256];
     water_counter_data_t d;
     if (water_counter_get(&d) != ESP_OK || !d.restored) {
         return;     /* пока не восстановлено - не публикуем, чтобы не затереть retained-значение */
+    }
+    if (!force && s_pub_have && d.total_l == s_pub_liters) {
+        return;
     }
     fmt_m3(d.total_l, v, sizeof(v));
     pub_state(i_water, v, true);
@@ -195,24 +193,47 @@ static void publish_water(void) {
              (unsigned long)d.total_l, (unsigned long)water_counter_lpp());
     snprintf(t, sizeof(t), "%s/%s/attributes", mqtt_mgr_base_topic(), i_water);
     mqtt_mgr_publish(t, buf, 0, true);
-
-    snprintf(v, sizeof(v), "%.1f", d.flow_lpm);
-    pub_state(i_flow, v, false);
+    s_pub_liters = d.total_l;
+    s_pub_have = true;
 }
 
-static void publish_all_states(void) {
+/* Расход: только при изменении значения (точность 0.1 л/мин) */
+static void publish_flow(bool force) {
+    char v[16];
+    water_counter_data_t d;
+    if (water_counter_get(&d) != ESP_OK) {
+        return;
+    }
+    int32_t fx = (int32_t)lround(d.flow_lpm * 10.0);
+    if (!force && s_flow_have && fx == s_pub_flow_x10) {
+        return;
+    }
+    snprintf(v, sizeof(v), "%.1f", d.flow_lpm);
+    pub_state(i_flow, v, false);
+    s_pub_flow_x10 = fx;
+    s_flow_have = true;
+}
+
+/* Диагностика: RSSI (состояние и атрибуты) и текущие значения number-настроек */
+static void publish_diag(void) {
     char v[48];
     for (size_t i = 0; i < GENERAL_ENTITY_COUNT; i++) {
         const char *const *e = GENERAL_ENTITIES[i];
-        if (is_set_total(e[2]) || !strcmp(e[2], i_water) || !strcmp(e[2], i_flow)) {
-            continue;                                      /* "Set total" без состояния, water и flow - ниже */
+        if (!strcmp(e[2], i_water) || !strcmp(e[2], i_flow) || is_set_total(e[2])) {
+            continue;                                      /* литры и расход публикуются отдельно, "Set total" без состояния */
         }
         if (get_general(e[2], v, sizeof(v))) {
             pub_state(e[2], v, is_number(e));
         }
     }
     publish_rssi_attributes();
-    publish_water();
+}
+
+/* Всё сразу: при подключении к брокеру */
+static void publish_all_states(void) {
+    publish_diag();
+    publish_liters(true);
+    publish_flow(true);
 }
 
 /* ---------- Discovery ---------- */
@@ -419,7 +440,7 @@ static void handle_command(const char *id, const char *val) {
             if (e == ESP_OK) {
                 s.liters_per_pulse = k;
                 e = settings_save(&s);
-                force_water = true;
+                force_water = true;             /* вес импульса входит в атрибуты */
             }
         }
     } else if (!strcmp(id, i_debounce) || !strcmp(id, i_rearm)) {
@@ -440,9 +461,9 @@ static void handle_command(const char *id, const char *val) {
                 e = settings_save(&s);
             }
         }
-    } else if (!strcmp(id, i_mqtt_per)) {
+    } else if (!strcmp(id, i_diag_per)) {
         if (v >= 60 && v <= 3600) {
-            s.report_period_s = (uint16_t)(v + 0.5);
+            s.diag_period_s = (uint16_t)(v + 0.5);
             e = settings_save(&s);
         }
     } else if (!strcmp(id, i_stat_per)) {
@@ -460,7 +481,7 @@ static void handle_command(const char *id, const char *val) {
         pub_state(id, out, true);               /* вернуть фактическое значение в HA (при отказе - прежнее) */
     }
     if (force_water) {
-        publish_water();                        /* ручное изменение публикуем сразу */
+        publish_liters(true);                   /* ручное изменение публикуем сразу */
     }
 }
 
@@ -548,12 +569,14 @@ static void on_connected(void) {
     if (settings_get()->mqtt_auto_discovery) {
         publish_all_discovery();
     }
-    publish_all_states();   /* без восстановленного значения water пропускается */
+    s_pub_have = false;
+    s_flow_have = false;
+    publish_all_states();   /* без восстановленного значения литры пропускаются */
     publish_ota_state();
     arm_restore_fallback();
 }
 
-/* ---------- Счётчик и периодическая публикация ---------- */
+/* ---------- Счётчик и периодическая диагностика ---------- */
 
 /* Вызывается из задачи счётчика при изменении литров, расхода или коррекции */
 static void on_water(const water_counter_data_t *d, void *arg) {
@@ -561,16 +584,17 @@ static void on_water(const water_counter_data_t *d, void *arg) {
     if (!d->restored || !mqtt_mgr_is_connected()) {
         return;
     }
-    publish_water();
+    publish_liters(false);      /* литры: только если изменились */
+    publish_flow(false);        /* расход: только если изменился */
 }
 
 static void ha_task(void *arg) {
     (void)arg;
     for (;;) {
-        uint32_t p = settings_get()->report_period_s;
+        uint32_t p = settings_get()->diag_period_s;
         vTaskDelay(pdMS_TO_TICKS(p * 1000UL));
         if (mqtt_mgr_is_connected()) {
-            publish_all_states();
+            publish_diag();
         }
     }
 }

@@ -238,9 +238,9 @@ static esp_err_t root_get(httpd_req_t *r) {
     fld(r, "Устойчивое размыкание для взвода, мс (10..5000)", "rearm", "number", buf, "min='10' max='5000'");
     send_str(r, "</fieldset>");
 
-    snprintf(buf, sizeof(buf), "%u", (unsigned)c->report_period_s);
-    send_str(r, "<fieldset><legend>Период публикации в MQTT</legend>");
-    fld(r, "Период, секунд (60..3600)", "rep", "number", buf, "min='60' max='3600'");
+    snprintf(buf, sizeof(buf), "%u", (unsigned)c->diag_period_s);
+    send_str(r, "<fieldset><legend>Диагностика MQTT (RSSI, настройки; литры уходят сразу по импульсу)</legend>");
+    fld(r, "Период, секунд (60..3600)", "diag", "number", buf, "min='60' max='3600'");
     send_str(r, "</fieldset>");
 
     snprintf(buf, sizeof(buf), "%lu", (unsigned long)c->stats_period_s);
@@ -489,11 +489,11 @@ static const char *apply_form(const char *b, settings_t *s) {
     }
     s->debounce_ms = (uint16_t)deb;
     s->rearm_ms = (uint16_t)rearm;
-    long rep = s->report_period_s;
-    if (!get_long(b, "rep", 60, 3600, &rep)) {
-        return "Период публикации: от 60 до 3600 секунд";
+    long diag = s->diag_period_s;
+    if (!get_long(b, "diag", 60, 3600, &diag)) {
+        return "Период диагностики: от 60 до 3600 секунд";
     }
-    s->report_period_s = (uint16_t)rep;
+    s->diag_period_s = (uint16_t)diag;
 
     /* Статистика: пустой URI = выключено */
     char u[STATS_URI_LEN + 1];

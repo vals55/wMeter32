@@ -8,5 +8,6 @@
    Топики: <mqtt_topic>/<номер чипа>/<id>/{state|set|attributes}.
    Основной сенсор - "Total" (м3), число литров в его атрибутах (ключ "liters", retained) используется
    для восстановления счётчика после перезагрузки.
+   По импульсу уходят только литры (и расход при изменении), диагностика - раз в diag_period_s.
    Кнопка "Firmware update" (<base>/ota/set = PRESS) запускает сервер обновления (ota_update). */
 esp_err_t ha_discovery_start(void);

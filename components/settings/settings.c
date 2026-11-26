@@ -40,7 +40,7 @@ void settings_fill_defaults(settings_t *s) {
     s->liters_per_pulse = DEFAULT_LITERS_PER_PULSE;
     s->debounce_ms = DEFAULT_DEBOUNCE_MS;
     s->rearm_ms = DEFAULT_REARM_MS;
-    s->report_period_s = 60;
+    s->diag_period_s = DEFAULT_DIAG_PERIOD_S;
     s->stats_uri[0] = '\0';
     s->stats_period_s = DEFAULT_STATS_PERIOD_S;
 }
@@ -71,7 +71,7 @@ bool settings_validate(const settings_t *s) {
     if (s->rearm_ms < 10 || s->rearm_ms > 5000 || s->rearm_ms < s->debounce_ms) {
         return false;
     }
-    if (s->report_period_s < 60 || s->report_period_s > 3600) {
+    if (s->diag_period_s < 60 || s->diag_period_s > 3600) {
         return false;
     }
     if (!STR_OK(s->stats_uri)) return false;

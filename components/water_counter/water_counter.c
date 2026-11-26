@@ -161,6 +161,7 @@ void water_counter_set_callback(water_counter_cb_t cb, void *arg) {
 }
 
 static void notify_task(void *arg) {
+    (void)arg;
     for (;;) {
         water_counter_data_t d;
         if (water_counter_get(&d) == ESP_OK) {
