@@ -18,16 +18,7 @@
 #include "portal_page.h"
 #include "wifi_mgr.h"
 #include "driver/gpio.h"
-
-/* Встроенный светодиод платы (D1 mini32: GPIO2, горит при 1) */
-#ifndef PORTAL_LED_GPIO
-#define PORTAL_LED_GPIO      GPIO_NUM_2
-#endif
-#ifndef PORTAL_LED_ON_LEVEL
-#define PORTAL_LED_ON_LEVEL  1
-#endif
-#define PORTAL_LED_ON_US     50000     /* вспышка 50 мс */
-#define PORTAL_LED_PERIOD_US 1000000   /* период 1 с */
+#include "status_led.h"
 
 #ifndef WIFI_TX_POWER_AP
 #define WIFI_TX_POWER_AP 44      /* 11 дБм, единицы по 0,25 дБм */
@@ -574,32 +565,6 @@ static esp_err_t redirect_404(httpd_req_t *r, httpd_err_code_t err) {
     return httpd_resp_send(r, NULL, 0);
 }
 
-/* ---------- Маячок: вспышка 50 мс раз в секунду, пока работает портал ---------- */
-
-static esp_timer_handle_t s_led_timer;
-static bool s_led_on;
-
-static void led_timer_cb(void *arg) {
-    s_led_on = !s_led_on;
-    gpio_set_level(PORTAL_LED_GPIO, s_led_on ? PORTAL_LED_ON_LEVEL : !PORTAL_LED_ON_LEVEL);
-    esp_timer_start_once(s_led_timer,
-                         s_led_on ? PORTAL_LED_ON_US : (PORTAL_LED_PERIOD_US - PORTAL_LED_ON_US));
-}
-
-static void led_beacon_start(void) {
-    gpio_reset_pin(PORTAL_LED_GPIO);
-    gpio_set_direction(PORTAL_LED_GPIO, GPIO_MODE_OUTPUT);
-    gpio_set_level(PORTAL_LED_GPIO, !PORTAL_LED_ON_LEVEL);
-
-    const esp_timer_create_args_t ta = { .callback = led_timer_cb, .name = "portal_led" };
-    if (esp_timer_create(&ta, &s_led_timer) == ESP_OK) {
-        s_led_on = false;
-        esp_timer_start_once(s_led_timer, 1000);   /* первая вспышка почти сразу */
-    } else {
-        ESP_LOGW(TAG, "led timer create failed");
-    }
-}
-
 static esp_err_t favicon_get(httpd_req_t *r) {
     httpd_resp_set_status(r, "204 No Content");
     return httpd_resp_send(r, NULL, 0);
@@ -629,7 +594,7 @@ static void start_task(void *arg) {
     s_ap_ip = ip.ip;
     ESP_LOGI(TAG, "AP '%s' started, IP " IPSTR, ac.ap.ssid, IP2STR(&s_ap_ip));
     
-    led_beacon_start();
+    status_led_portal(true);        /* пока работает портал, светодиод горит постоянно */
     
     xTaskCreate(dns_task, "dns", 4096, NULL, 5, NULL);
 

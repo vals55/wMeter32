@@ -16,6 +16,14 @@
 #define PIN_PORTAL_BUTTON      GPIO_NUM_0
 #define PORTAL_BUTTON_HOLD_MS  3000
 
+/* Светодиод активности (на плате у разъёма USB, подпись G48; тот же вывод выведен на гребёнку как 48).
+ * Портал настроек: горит постоянно. Отправка данных брокеру: короткая вспышка.
+ * Если при старте вместо вспышки на 300 мс светодиод на 300 мс гаснет (а в остальное время горит),
+ * поменяйте STATUS_LED_ON_LEVEL на 0. */
+#define PIN_STATUS_LED         GPIO_NUM_48
+#define STATUS_LED_ON_LEVEL    1
+#define STATUS_LED_FLASH_MS    40
+
 /* Дисплей GMT147SPI (ST7789, 172x320, SPI). Подписи на модуле: GND VCC SCL SDA RES DC CS BL */
 #define LCD_SPI_HOST           SPI2_HOST
 #define PIN_LCD_SCLK           GPIO_NUM_12   /* SCL */

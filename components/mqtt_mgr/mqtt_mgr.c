@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 #include "settings.h"
 #include "wifi_mgr.h"
+#include "status_led.h"
 
 static const char *TAG = "mqtt";
 
@@ -71,8 +72,14 @@ bool mqtt_mgr_is_connected(void) {
 }
 
 int mqtt_mgr_publish(const char *topic, const char *payload, int qos, bool retain) {
-    if (!mqtt_mgr_is_connected()) return -1;
-    return esp_mqtt_client_publish(s_client, topic, payload, 0, qos, retain ? 1 : 0);
+    if (!mqtt_mgr_is_connected()) {
+        return -1;
+    }
+    int id = esp_mqtt_client_publish(s_client, topic, payload, 0, qos, retain ? 1 : 0);
+    if (id >= 0) {
+        status_led_flash();     /* вспышка светодиода: данные ушли брокеру */
+    }
+    return id;
 }
 
 int mqtt_mgr_subscribe(const char *topic, int qos) {

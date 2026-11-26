@@ -11,6 +11,7 @@
 #include "ntp_sync.h"
 #include "stats_push.h"
 #include "water_counter.h"
+#include "status_led.h"
 #include "mqtt_mgr.h"
 #include "ha_discovery.h"
 #include "ota_update.h"
@@ -28,7 +29,7 @@ static void on_wifi(wifi_mgr_state_t st, void *arg) {
     case WIFI_MGR_AP_REQUIRED:
         ota_update_mark_valid();        /* Wi-Fi работает, прошивка жива (устройство ещё не настроено) */
         ota_update_stop();              /* порт 80 нужен порталу */
-        captive_portal_start();
+        captive_portal_start();         /* внутри включает постоянное свечение светодиода */
         break;
     default:
         break;
@@ -65,6 +66,11 @@ void app_main(void) {
     ESP_LOGW(TAG, "reset reason: %d", (int)esp_reset_reason());   /* 1=poweron 3=sw 4=panic 5=int_wdt 6=task_wdt 15=brownout */
     ESP_ERROR_CHECK(settings_init());
     ntp_sync_init();      /* часовой пояс из настроек, сеть не нужна */
+
+    /* светодиод активности: самопроверка вспышкой 300 мс при старте */
+    if (status_led_init(PIN_STATUS_LED, STATUS_LED_ON_LEVEL, STATUS_LED_FLASH_MS) != ESP_OK) {
+        ESP_LOGW(TAG, "status led init failed");
+    }
 
     /* счётчик раньше дисплея: задача экрана сразу читает water_counter_get() */
     water_start();
