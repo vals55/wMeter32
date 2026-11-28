@@ -15,7 +15,7 @@ static const char *TAG = "wifi_mgr";
 /* Точки слабее этого уровня (дБм) при выборе не рассматриваются; при недоступности сильной точки
    устройство повторяет попытки, а не уходит на слабый репитер. Можно переопределить в wifi_mgr.h */
 #ifndef WIFI_MIN_RSSI
-#define WIFI_MIN_RSSI        -70
+#define WIFI_MIN_RSSI        -80
 #endif
 /* Сколько раз пробовать подключиться к лучшей точке, прежде чем перейти к следующей в списке */
 #ifndef WIFI_CONNECT_RETRIES
@@ -160,6 +160,11 @@ esp_err_t wifi_mgr_start(wifi_mgr_cb_t cb, void *arg) {
 
     /* Режим STA уже задан выше, после esp_wifi_init() */
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
+    /* Канал 20 МГц (HT20): лучше чувствительность и устойчивость при слабом сигнале и помехах, чем 40 МГц */
+    esp_err_t be = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+    if (be != ESP_OK) {
+        ESP_LOGW(TAG, "set_bandwidth HT20 failed: %s", esp_err_to_name(be));
+    }
     esp_err_t e = esp_wifi_start();
 
     if (e == ESP_OK) {

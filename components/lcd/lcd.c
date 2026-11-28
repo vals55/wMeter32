@@ -3,6 +3,7 @@
 #include "lcd.h"
 #include <string.h>
 #include "driver/gpio.h"
+#include "driver/ledc.h"
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
 #include "esp_memory_utils.h"
@@ -20,6 +21,9 @@ static spi_device_handle_t s_spi;
 static uint16_t *s_fb;
 static uint8_t *s_bounce;
 static bool s_ready;
+static bool s_bl_ready;
+
+#define BL_DUTY_MAX 1023   /* 10 бит */
 
 static void IRAM_ATTR pre_cb(spi_transaction_t *t) {
     gpio_set_level(PIN_LCD_DC, (int)(intptr_t)t->user);
@@ -75,11 +79,37 @@ esp_err_t lcd_init(void) {
     memset(s_fb, 0, LCD_W * LCD_H * 2);
 
     gpio_config_t io = {
-        .pin_bit_mask = (1ULL << PIN_LCD_DC) | (1ULL << PIN_LCD_RST) | (1ULL << PIN_LCD_BL),
+        .pin_bit_mask = (1ULL << PIN_LCD_DC) | (1ULL << PIN_LCD_RST),
         .mode = GPIO_MODE_OUTPUT,
     };
     gpio_config(&io);
-    gpio_set_level(PIN_LCD_BL, !LCD_BL_ON_LEVEL);       /* подсветка включится после первой отрисовки */
+
+    /* подсветка: ШИМ (LEDC) 5 кГц; при LCD_BL_ON_LEVEL == 0 выход инвертируется, поэтому
+     * скважность 0 - всегда выключено, 100% - полная яркость. Включится после первой отрисовки. */
+    ledc_timer_config_t lt = {
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .duty_resolution = LEDC_TIMER_10_BIT,
+        .timer_num = LEDC_TIMER_0,
+        .freq_hz = 5000,
+        .clk_cfg = LEDC_AUTO_CLK,
+    };
+    ledc_channel_config_t lc = {
+        .gpio_num = PIN_LCD_BL,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LEDC_CHANNEL_0,
+        .timer_sel = LEDC_TIMER_0,
+        .duty = 0,
+        .hpoint = 0,
+        .flags.output_invert = (LCD_BL_ON_LEVEL == 0) ? 1 : 0,
+    };
+    esp_err_t be = ledc_timer_config(&lt);
+    if (be == ESP_OK) {
+        be = ledc_channel_config(&lc);
+    }
+    if (be != ESP_OK) {
+        ESP_LOGE(TAG, "backlight PWM: %s", esp_err_to_name(be));
+    }
+    s_bl_ready = (be == ESP_OK);
 
     spi_bus_config_t bc = {
         .mosi_io_num = PIN_LCD_MOSI,
@@ -148,8 +178,22 @@ esp_err_t lcd_init(void) {
     return e;
 }
 
+void lcd_backlight_level(int percent) {
+    if (!s_bl_ready) {
+        return;
+    }
+    if (percent < 0) {
+        percent = 0;
+    }
+    if (percent > 100) {
+        percent = 100;
+    }
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, (uint32_t)percent * BL_DUTY_MAX / 100);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
 void lcd_backlight(bool on) {
-    gpio_set_level(PIN_LCD_BL, on ? LCD_BL_ON_LEVEL : !LCD_BL_ON_LEVEL);
+    lcd_backlight_level(on ? 100 : 0);
 }
 
 /* SPI_TRANS_CS_KEEP_ACTIVE допустим только при захваченной шине (spi_device_acquire_bus),

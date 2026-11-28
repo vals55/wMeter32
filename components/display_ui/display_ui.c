@@ -7,6 +7,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "board_config.h"
 #include "lcd.h"
 #include "wifi_mgr.h"
 #include "mqtt_mgr.h"
@@ -17,6 +19,26 @@
 static const char *TAG = "display";
 
 #define REFRESH_MS   500
+
+/* Подсветка: полная яркость при активности, затемнение через LCD_DIM_TIMEOUT_S секунд без касаний */
+static volatile uint32_t s_wake_ms;
+static volatile bool s_dimmed;
+
+static uint32_t now_ms(void) {
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+static void backlight_apply(bool dim) {
+    s_dimmed = dim;
+    lcd_backlight_level(dim ? LCD_BL_DIM_PCT : LCD_BL_FULL_PCT);
+}
+
+void display_ui_wake(void) {
+    s_wake_ms = now_ms();
+    if (s_dimmed) {
+        backlight_apply(false);
+    }
+}
 #define UI_W         320
 
 /* барабан: 5 цифр м3 (чёрное на белом) + 3 цифры литров (белое на красном), как на настоящем счётчике */
@@ -158,6 +180,9 @@ static void ui_task(void *arg) {
         if (lcd_flush() != ESP_OK) {
             ESP_LOGW(TAG, "flush failed");
         }
+        if (!s_dimmed && (uint32_t)(now_ms() - s_wake_ms) > (uint32_t)LCD_DIM_TIMEOUT_S * 1000u) {
+            backlight_apply(true);
+        }
         vTaskDelay(pdMS_TO_TICKS(REFRESH_MS));
     }
 }
@@ -170,5 +195,7 @@ esp_err_t display_ui_start(void) {
     lcd_clear(COL_BLACK);
     lcd_text(10, 70, "wMeter32", 4, COL_WHITE);
     lcd_flush();
+    s_wake_ms = now_ms();
+    backlight_apply(false);
     return xTaskCreate(ui_task, "display", 4096, NULL, 3, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }

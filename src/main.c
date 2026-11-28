@@ -7,6 +7,7 @@
 #include "wifi_mgr.h"
 #include "captive_portal.h"
 #include "user_button.h"
+#include "touch_button.h"
 #include "display_ui.h"
 #include "ntp_sync.h"
 #include "stats_push.h"
@@ -60,6 +61,10 @@ static void water_start(void) {
      * (начальные показания из настроек) включается в ha_discovery только после подключения к брокеру. */
 }
 
+static void on_touch(void) {
+    display_ui_wake();    /* касание: полная яркость, таймер затемнения заново */
+}
+
 static void on_portal_button(void) {
     wifi_mgr_suspend();   /* остановить попытки подключения и перейти в AP_REQUIRED */
 }
@@ -79,6 +84,9 @@ void app_main(void) {
     esp_err_t de = display_ui_start();
     if (de != ESP_OK) {
         ESP_LOGW(TAG, "display not available (%s), continuing without it", esp_err_to_name(de));
+    }
+    if (touch_button_start(PIN_TOUCH_WAKE, on_touch) != ESP_OK) {
+        ESP_LOGW(TAG, "touch button not available, display will just dim");
     }
     ota_update_init();
     ha_discovery_start();   /* до Wi-Fi: регистрирует обработчики MQTT и счётчика */

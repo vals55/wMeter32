@@ -26,6 +26,8 @@
 
 esp_err_t lcd_init(void);
 void lcd_backlight(bool on);
+/* Яркость подсветки 0..100 % (ШИМ). 0 - выключена. */
+void lcd_backlight_level(int percent);
 void lcd_clear(uint16_t color);
 void lcd_fill_rect(int x, int y, int w, int h, uint16_t color);
 void lcd_fill_circle(int cx, int cy, int r, uint16_t color);
