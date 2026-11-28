@@ -19,6 +19,8 @@
 #define COL_YELLOW  LCD_RGB(250, 200, 0)
 #define COL_GRAY    LCD_RGB(110, 120, 130)
 #define COL_DGRAY   LCD_RGB(40, 46, 54)
+#define COL_LGRAY   LCD_RGB(200, 210, 220)   /* подписи и мелкий текст: хорошо читается на чёрном */
+#define COL_LGREEN  LCD_RGB(90, 255, 130)    /* яркий зелёный для текста */
 #define COL_BLUE    LCD_RGB(20, 110, 255)
 #define COL_CYAN    LCD_RGB(60, 210, 230)
 

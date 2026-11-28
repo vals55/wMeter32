@@ -58,10 +58,14 @@ static void draw_top(void) {
     int bars_x = UI_W - 6 - BARS_WIDTH;
     switch (wifi_mgr_state()) {
     case WIFI_MGR_CONNECTED:
-        snprintf(a, sizeof(a), "WiFi %ddBm", wifi_mgr_rssi());
-        if (wifi_mgr_ip(b, sizeof(b)) != ESP_OK) {
-            strcpy(b, "no IP");
+        /* верхняя строка (масштаб 2): IP и уровень сигнала, слово WiFi убрано ради места;
+         * вторая строка (масштаб 1): имя сети */
+        char ip[20];
+        if (wifi_mgr_ip(ip, sizeof(ip)) != ESP_OK) {
+            strcpy(ip, "no IP");
         }
+        snprintf(a, sizeof(a), "%s %ddBm", ip, wifi_mgr_rssi());
+        snprintf(b, sizeof(b), "%.24s", c->wifi_ssid);
         draw_bars(bars_x, 4, rssi_level(wifi_mgr_rssi()));
         break;
     case WIFI_MGR_CONNECTING:
@@ -80,10 +84,10 @@ static void draw_top(void) {
         break;
     }
     lcd_text(6, 3, a, 2, COL_WHITE);
-    lcd_text(6, 20, b, 1, COL_GRAY);
+    lcd_text(6, 20, b, 1, COL_LGRAY);
     if (c->mqtt_host[0]) {
         bool ok = mqtt_mgr_is_connected();
-        lcd_text(bars_x - 8 - lcd_text_width("MQTT", 1), 22, "MQTT", 1, ok ? COL_GREEN : COL_RED);
+        lcd_text(bars_x - 8 - lcd_text_width("MQTT", 1), 22, "MQTT", 1, ok ? COL_LGREEN : COL_RED);
     }
     lcd_fill_rect(0, 31, UI_W, 1, COL_DGRAY);
 }
@@ -107,22 +111,22 @@ static void draw_drum(const water_counter_data_t *d) {
         lcd_text(x + (BOX_W - 5 * DRUM_SCALE) / 2, DRUM_Y + (BOX_H - 7 * DRUM_SCALE) / 2, s, DRUM_SCALE, fg);
         x += BOX_W + BOX_GAP;
     }
-    lcd_text(DRUM_X + DRUM_DIGITS * (BOX_W + BOX_GAP) - 2 * 6 * 2 - 4, DRUM_Y + BOX_H + 3, "m3", 2, COL_GRAY);
+    lcd_text(DRUM_X + DRUM_DIGITS * (BOX_W + BOX_GAP) - 2 * 6 * 2 - 4, DRUM_Y + BOX_H + 3, "m3", 2, COL_LGRAY);
 }
 
 static void draw_flow(const water_counter_data_t *d) {
     char s[32];
-    lcd_text(10, 106, "Flow", 1, COL_GRAY);
+    lcd_text(10, 106, "Flow", 1, COL_LGRAY);
     snprintf(s, sizeof(s), "%.1f", d->flow_lpm);
-    lcd_text(10, 118, s, 4, d->flow_lpm > 0 ? COL_CYAN : COL_GRAY);
-    lcd_text(10 + lcd_text_width(s, 4) + 6, 134, "L/min", 2, COL_GRAY);
+    lcd_text(10, 118, s, 4, d->flow_lpm > 0 ? COL_CYAN : COL_LGRAY);
+    lcd_text(10 + lcd_text_width(s, 4) + 6, 134, "L/min", 2, COL_LGRAY);
 
     /* геркон: зелёный - замкнут, серый - разомкнут; синее кольцо - автомат взведён */
     int cx = 262;
     int cy = 124;
     lcd_fill_circle(cx, cy, 19, d->armed ? COL_BLUE : COL_DGRAY);
     lcd_fill_circle(cx, cy, 15, d->contact_closed ? COL_GREEN : COL_GRAY);
-    lcd_text(cx - 19 - 6 - lcd_text_width("REED", 1), cy - 3, "REED", 1, COL_GRAY);
+    lcd_text(cx - 19 - 6 - lcd_text_width("REED", 1), cy - 3, "REED", 1, COL_LGRAY);
 }
 
 static void draw_bottom(const water_counter_data_t *d) {
@@ -135,10 +139,10 @@ static void draw_bottom(const water_counter_data_t *d) {
         snprintf(s, sizeof(s), "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
         lcd_text(6, 155, s, 2, COL_WHITE);
     } else {
-        lcd_text(6, 155, "--:--:--", 2, COL_GRAY);
+        lcd_text(6, 155, "--:--:--", 2, COL_LGRAY);
     }
     snprintf(s, sizeof(s), "1 imp=%luL  n=%lu", (unsigned long)water_counter_lpp(), (unsigned long)d->pulses);
-    lcd_text(UI_W - 6 - lcd_text_width(s, 1), 160, s, 1, COL_GRAY);
+    lcd_text(UI_W - 6 - lcd_text_width(s, 1), 160, s, 1, COL_LGRAY);
 }
 
 static void ui_task(void *arg) {
