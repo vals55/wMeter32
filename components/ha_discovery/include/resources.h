@@ -61,7 +61,7 @@ static const char *const GENERAL_ENTITIES[][MQTT_PARAM_COUNT] = {
     // type,    name,        sensor_id,   state_class,    dev_class,   unit,     cat,       icon
     {s_sensor,  n_total,     i_water,     c_total,        d_water,     u_m3,     "",        icon_water},
     {s_sensor,  n_flow,      i_flow,      c_measurement,  d_flow,      u_flow,   "",        icon_flow},
-    {s_number,  n_set_total, i_set_total, "",             "",          u_m3,     cat_conf,  icon_counter},
+    {s_number,  n_set_total, i_set_total, "",             "",          u_l,      cat_conf,  icon_counter},
     {s_number,  n_lpp,       i_lpp,       "",             "",          u_l,      cat_conf,  icon_counter},
     {s_number,  n_debounce,  i_debounce,  "",             d_duration,  u_ms,     cat_conf,  icon_reed},
     {s_number,  n_rearm,     i_rearm,     "",             d_duration,  u_ms,     cat_conf,  icon_reed},
@@ -79,7 +79,7 @@ typedef struct {
 } number_limits_t;
 
 static const number_limits_t NUMBER_LIMITS[] = {
-    {"set_total",        0, 4000000, 0.001f},   /* м3, шаг 1 литр */
+    {"set_total",        0, 4000000000.0f, 1},  /* литры, целое число: HA не даёт вводить дробные значения при шаге < 1 */
     {"liters_per_pulse", 1, 1000, 1},
     {"debounce",         5, 1000, 1},
     {"rearm",            10, 5000, 1},

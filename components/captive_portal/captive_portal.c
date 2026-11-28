@@ -230,7 +230,7 @@ static esp_err_t root_get(httpd_req_t *r) {
     send_str(r, "</fieldset>");
 
     snprintf(buf, sizeof(buf), "%u", (unsigned)c->diag_period_s);
-    send_str(r, "<fieldset><legend>Диагностика MQTT (RSSI, настройки; литры уходят сразу по импульсу)</legend>");
+    send_str(r, "<fieldset><legend>Диагностика MQTT</legend>");
     fld(r, "Период, секунд (60..3600)", "diag", "number", buf, "min='60' max='3600'");
     send_str(r, "</fieldset>");
 

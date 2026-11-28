@@ -19,6 +19,7 @@
 static const char *TAG = "main";
 
 static void on_wifi(wifi_mgr_state_t st, void *arg) {
+    (void)arg;
     ESP_LOGI(TAG, "wifi state = %d", st);
     switch (st) {
     case WIFI_MGR_CONNECTED:
@@ -29,7 +30,8 @@ static void on_wifi(wifi_mgr_state_t st, void *arg) {
     case WIFI_MGR_AP_REQUIRED:
         ota_update_mark_valid();        /* Wi-Fi работает, прошивка жива (устройство ещё не настроено) */
         ota_update_stop();              /* порт 80 нужен порталу */
-        captive_portal_start();         /* внутри включает постоянное свечение светодиода */
+        status_led_portal(true);        /* портал настроек: светодиод горит постоянно */
+        captive_portal_start();
         break;
     default:
         break;
@@ -74,8 +76,9 @@ void app_main(void) {
 
     /* счётчик раньше дисплея: задача экрана сразу читает water_counter_get() */
     water_start();
-    if (display_ui_start() != ESP_OK) {
-        ESP_LOGW(TAG, "display not available, continuing without it");
+    esp_err_t de = display_ui_start();
+    if (de != ESP_OK) {
+        ESP_LOGW(TAG, "display not available (%s), continuing without it", esp_err_to_name(de));
     }
     ota_update_init();
     ha_discovery_start();   /* до Wi-Fi: регистрирует обработчики MQTT и счётчика */

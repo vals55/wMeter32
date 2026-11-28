@@ -21,7 +21,7 @@
  * Если при старте вместо вспышки на 300 мс светодиод на 300 мс гаснет (а в остальное время горит),
  * поменяйте STATUS_LED_ON_LEVEL на 0. */
 #define PIN_STATUS_LED         GPIO_NUM_48
-#define STATUS_LED_ON_LEVEL    1
+#define STATUS_LED_ON_LEVEL    0    //1
 #define STATUS_LED_FLASH_MS    40
 
 /* Дисплей GMT147SPI (ST7789, 172x320, SPI). Подписи на модуле: GND VCC SCL SDA RES DC CS BL */

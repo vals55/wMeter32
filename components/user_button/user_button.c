@@ -9,6 +9,8 @@ static const char *TAG = "button";
 
 #define POLL_MS 50
 
+/* Из этой задачи вызывается callback (переход в режим портала: логи, запуск задач), поэтому стек 4 КБ, а не 2 КБ */
+
 static gpio_num_t s_pin;
 static uint32_t s_hold_ms;
 static user_button_cb_t s_cb;
@@ -46,7 +48,7 @@ esp_err_t user_button_start(gpio_num_t pin, uint32_t hold_ms, user_button_cb_t c
     };
     esp_err_t e = gpio_config(&cfg);
     if (e != ESP_OK) return e;
-    return xTaskCreate(button_task, "button", 2048, NULL, 4, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+    return xTaskCreate(button_task, "button", 4096, NULL, 4, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
  

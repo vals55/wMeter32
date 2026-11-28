@@ -91,6 +91,7 @@ esp_err_t lcd_init(void) {
     };
     esp_err_t e = spi_bus_initialize(LCD_SPI_HOST, &bc, SPI_DMA_CH_AUTO);
     if (e != ESP_OK) {
+        ESP_LOGE(TAG, "spi_bus_initialize: %s", esp_err_to_name(e));
         return e;
     }
     spi_device_interface_config_t dc = {
@@ -151,10 +152,9 @@ void lcd_backlight(bool on) {
     gpio_set_level(PIN_LCD_BL, on ? LCD_BL_ON_LEVEL : !LCD_BL_ON_LEVEL);
 }
 
-esp_err_t lcd_flush(void) {
-    if (!s_ready) {
-        return ESP_ERR_INVALID_STATE;
-    }
+/* SPI_TRANS_CS_KEEP_ACTIVE допустим только при захваченной шине (spi_device_acquire_bus),
+ * иначе драйвер возвращает ESP_ERR_INVALID_ARG. */
+static esp_err_t flush_locked(void) {
     esp_err_t e = set_window(0, 0, LCD_W - 1, LCD_H - 1);
     if (e != ESP_OK) {
         return e;
@@ -177,6 +177,23 @@ esp_err_t lcd_flush(void) {
         }
     }
     return ESP_OK;
+}
+
+esp_err_t lcd_flush(void) {
+    if (!s_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t e = spi_device_acquire_bus(s_spi, portMAX_DELAY);
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "acquire bus: %s", esp_err_to_name(e));
+        return e;
+    }
+    e = flush_locked();
+    spi_device_release_bus(s_spi);
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "flush: %s", esp_err_to_name(e));
+    }
+    return e;
 }
 
 void lcd_clear(uint16_t color) {

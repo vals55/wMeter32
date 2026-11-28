@@ -5,11 +5,15 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#define KEEP_PERIOD_US 250000      /* состояние подтверждается каждые 250 мс */
+
 static gpio_num_t s_pin = GPIO_NUM_NC;
 static int s_on;
 static int s_flash_ms = 40;
 static volatile bool s_portal;
+static volatile bool s_flashing;
 static esp_timer_handle_t s_tm;
+static esp_timer_handle_t s_keep;
 
 static void led_set(bool on) {
     if (s_pin != GPIO_NUM_NC) {
@@ -19,7 +23,16 @@ static void led_set(bool on) {
 
 static void off_cb(void *arg) {
     (void)arg;
+    s_flashing = false;
     led_set(s_portal);          /* в режиме портала после вспышки остаёмся включёнными */
+}
+
+/* Периодически возвращаем светодиод в нужное состояние: если вывод кто-то перенастроил, портал не "погаснет" */
+static void keep_cb(void *arg) {
+    (void)arg;
+    if (!s_flashing) {
+        led_set(s_portal);
+    }
 }
 
 esp_err_t status_led_init(gpio_num_t pin, int on_level, int flash_ms) {
@@ -40,14 +53,21 @@ esp_err_t status_led_init(gpio_num_t pin, int on_level, int flash_ms) {
     if (e != ESP_OK) {
         return e;
     }
+    const esp_timer_create_args_t tk = { .callback = keep_cb, .name = "status_keep" };
+    e = esp_timer_create(&tk, &s_keep);
+    if (e != ESP_OK) {
+        return e;
+    }
     led_set(true);                       /* самопроверка при старте */
     vTaskDelay(pdMS_TO_TICKS(300));
     led_set(false);
-    return ESP_OK;
+    return esp_timer_start_periodic(s_keep, KEEP_PERIOD_US);
 }
 
+/* Без логов: вызывается из задачи кнопки и других задач с небольшим стеком */
 void status_led_portal(bool on) {
     s_portal = on;
+    s_flashing = false;
     led_set(on);
 }
 
@@ -56,6 +76,7 @@ void status_led_flash(void) {
         return;
     }
     esp_timer_stop(s_tm);               /* повторная вспышка продлевается */
+    s_flashing = true;
     led_set(true);
     esp_timer_start_once(s_tm, (uint64_t)s_flash_ms * 1000ULL);
 }

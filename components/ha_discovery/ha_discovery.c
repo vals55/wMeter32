@@ -427,9 +427,11 @@ static void handle_command(const char *id, const char *val) {
     bool force_water = false;
 
     if (is_set_total(id)) {
-        /* подгонка под табло прибора: м3 (3 знака) из HA -> литры; счёт продолжается от них.
+        /* подгонка под табло прибора: литры из HA (целое число, 1 м3 = 1000 л); счёт продолжается от них.
            Состояние "Set total" не публикуется и больше не трогается до следующей коррекции. */
-        e = water_counter_set_m3(v);
+        if (v >= 0 && v <= (double)WATER_TOTAL_MAX_L) {
+            e = water_counter_set_total_l((uint32_t)(v + 0.5));
+        }
         if (e == ESP_OK) {
             force_water = true;
         }
