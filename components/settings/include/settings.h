@@ -8,7 +8,7 @@
 /* Версия формата структуры. Менять при любом изменении settings_t. */
 #define SETTINGS_VERSION 1
 
-#define FIRMWARE_VERSION "0.3"
+#define FIRMWARE_VERSION "0.4"
 #define HARDWARE_VERSION "0.1"
 #define BRAND_NAME "wMeter32"
 /* В имени хоста нельзя использовать точку, поэтому версия прошивки в него не входит */

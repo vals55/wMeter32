@@ -30,7 +30,7 @@ static const char *TAG = "ha";
    Что и когда уходит в MQTT:
    - по импульсу (изменению литров): только water/state и water/attributes; публикуется лишь если литры
      отличаются от уже опубликованных;
-   - расход (flow): только когда его значение (с точностью 0.1 л/мин) изменилось;
+   - расход (flow): только когда его значение (с точностью 0.001 л/мин) изменилось;
    - диагностика (RSSI с атрибутами и текущие значения number-настроек): при подключении к брокеру,
      после команды из HA и раз в diag_period_s (по умолчанию 300 с).
    "Set total" - только команда из HA (м3 с точностью 0.001 = 1 литр): состояние не публикуется, сущность optimistic. */
@@ -38,7 +38,7 @@ static const char *TAG = "ha";
 static bool s_pub_have;             /* литры уже опубликованы после (пере)подключения */
 static uint32_t s_pub_liters;
 static bool s_flow_have;
-static int32_t s_pub_flow_x10;
+static int32_t s_pub_flow_x1000;
 
 /* ---------- JSON-строитель ---------- */
 
@@ -197,20 +197,20 @@ static void publish_liters(bool force) {
     s_pub_have = true;
 }
 
-/* Расход: только при изменении значения (точность 0.1 л/мин) */
+/* Расход: только при изменении значения (точность 0.001 л/мин) */
 static void publish_flow(bool force) {
     char v[16];
     water_counter_data_t d;
     if (water_counter_get(&d) != ESP_OK) {
         return;
     }
-    int32_t fx = (int32_t)lround(d.flow_lpm * 10.0);
-    if (!force && s_flow_have && fx == s_pub_flow_x10) {
+    int32_t fx = (int32_t)lround(d.flow_lpm * 1000.0);
+    if (!force && s_flow_have && fx == s_pub_flow_x1000) {
         return;
     }
-    snprintf(v, sizeof(v), "%.1f", d.flow_lpm);
+    snprintf(v, sizeof(v), "%.3f", d.flow_lpm);
     pub_state(i_flow, v, false);
-    s_pub_flow_x10 = fx;
+    s_pub_flow_x1000 = fx;
     s_flow_have = true;
 }
 
@@ -427,11 +427,9 @@ static void handle_command(const char *id, const char *val) {
     bool force_water = false;
 
     if (is_set_total(id)) {
-        /* подгонка под табло прибора: литры из HA (целое число, 1 м3 = 1000 л); счёт продолжается от них.
+        /* подгонка под табло прибора: м3 (3 знака) из HA -> литры; счёт продолжается от них.
            Состояние "Set total" не публикуется и больше не трогается до следующей коррекции. */
-        if (v >= 0 && v <= (double)WATER_TOTAL_MAX_L) {
-            e = water_counter_set_total_l((uint32_t)(v + 0.5));
-        }
+        e = water_counter_set_m3(v);
         if (e == ESP_OK) {
             force_water = true;
         }

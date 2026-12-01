@@ -12,7 +12,8 @@ static const char *TAG = "water";
 
 #define SAMPLE_PERIOD_US   5000      /* опрос геркона раз в 5 мс */
 #define NOTIFY_PERIOD_MS   1000
-#define FLOW_MIN_HOLD_US   (30LL * 1000000LL)   /* расход держится не меньше 30 с после импульса */
+#define FLOW_GAP_S         10                    /* налив: следующий импульс не позже чем через 10 с, иначе расход 0 */
+#define FLOW_GAP_US        (FLOW_GAP_S * 1000000LL)
 
 static reed_fsm_t s_fsm;
 static gpio_num_t s_gpio;
@@ -24,25 +25,44 @@ static bool s_restored;
 static bool s_dirty;
 static bool s_started;
 static uint32_t s_last_total = UINT32_MAX;
-static int32_t s_last_flow_x10 = -1;
+static int32_t s_last_flow_x1000 = -1;
+static bool s_sess_active;          /* идёт налив: два импульса подряд ближе FLOW_GAP_S */
+static int64_t s_sess_start_us;     /* момент первого импульса налива (его литры в расход не входят) */
+static uint32_t s_sess_l;           /* литры налива, считая со второго импульса */
 static SemaphoreHandle_t s_lock;
 static water_counter_cb_t s_cb;
 static void *s_cb_arg;
 static esp_timer_handle_t s_tm;
 
+/* Вызывать под s_lock сразу после засчитанного импульса (s_fsm.interval_us - интервал до предыдущего) */
+static void flow_on_pulse_locked(void) {
+    int64_t dt = s_fsm.interval_us;
+    if (dt > 0 && dt <= FLOW_GAP_US) {
+        if (!s_sess_active) {
+            s_sess_active = true;
+            s_sess_start_us = s_fsm.last_pulse_us - dt;
+            s_sess_l = 0;
+        }
+        s_sess_l += s_lpp;
+    } else {
+        s_sess_active = false;
+    }
+}
+
+/* Расход, л/мин: литры налива / время от первого до последнего импульса налива. Вызывать под s_lock */
 static double flow_now_locked(int64_t now) {
-    if (s_fsm.last_pulse_us == 0 || s_fsm.interval_us <= 0) {
+    if (!s_sess_active) {
         return 0.0;
     }
-    int64_t since = now - s_fsm.last_pulse_us;
-    int64_t hold = s_fsm.interval_us * 2;
-    if (hold < FLOW_MIN_HOLD_US) {
-        hold = FLOW_MIN_HOLD_US;
-    }
-    if (since > hold) {
+    if (now - s_fsm.last_pulse_us > FLOW_GAP_US) {
+        s_sess_active = false;
         return 0.0;
     }
-    return (double)s_lpp * 60.0e6 / (double)s_fsm.interval_us;
+    int64_t dur = s_fsm.last_pulse_us - s_sess_start_us;
+    if (dur <= 0) {
+        return 0.0;
+    }
+    return (double)s_sess_l * 60.0e6 / (double)dur;
 }
 
 static void sample_cb(void *arg) {
@@ -53,6 +73,7 @@ static void sample_cb(void *arg) {
     if (reed_fsm_step(&s_fsm, closed, now)) {
         uint64_t t = (uint64_t)s_session_l + s_lpp;
         s_session_l = t > UINT32_MAX ? UINT32_MAX : (uint32_t)t;
+        flow_on_pulse_locked();
     }
     xSemaphoreGive(s_lock);
 }
@@ -169,11 +190,11 @@ static void notify_task(void *arg) {
             bool dirty = s_dirty;
             s_dirty = false;
             xSemaphoreGive(s_lock);
-            int32_t fx = (int32_t)lround(d.flow_lpm * 10.0);
-            if (d.total_l != s_last_total || fx != s_last_flow_x10 || dirty) {
+            int32_t fx = (int32_t)lround(d.flow_lpm * 1000.0);
+            if (d.total_l != s_last_total || fx != s_last_flow_x1000 || dirty) {
                 s_last_total = d.total_l;
-                s_last_flow_x10 = fx;
-                ESP_LOGI(TAG, "total=%lu L (%.3f m3) session=%lu base=%lu flow=%.1f L/min contact=%s",
+                s_last_flow_x1000 = fx;
+                ESP_LOGI(TAG, "total=%lu L (%.3f m3) session=%lu base=%lu flow=%.3f L/min contact=%s",
                          (unsigned long)d.total_l, d.m3, (unsigned long)d.session_l,
                          (unsigned long)d.base_l, d.flow_lpm, d.contact_closed ? "closed" : "open");
                 water_counter_cb_t cb = s_cb;
