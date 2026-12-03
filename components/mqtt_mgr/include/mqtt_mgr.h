@@ -16,6 +16,12 @@ typedef void (*mqtt_mgr_message_cb_t)(const char *topic, const char *data, int l
 /* Регистрировать до mqtt_mgr_start() */
 void mqtt_mgr_set_callbacks(mqtt_mgr_connected_cb_t on_connected, mqtt_mgr_message_cb_t on_message);
 
+/* Подтверждение подписки (SUBACK, msg_id как у mqtt_mgr_subscribe) и потеря соединения (в т.ч. перезапуск клиента watchdog-ом).
+   Вызываются из задачи MQTT; не блокировать. */
+typedef void (*mqtt_mgr_subscribed_cb_t)(int msg_id);
+typedef void (*mqtt_mgr_disconnected_cb_t)(void);
+void mqtt_mgr_set_link_callbacks(mqtt_mgr_subscribed_cb_t on_subscribed, mqtt_mgr_disconnected_cb_t on_disconnected);
+
 /* Запускает клиент (один раз; повторные вызовы игнорируются). Вызывать после получения IP. */
 esp_err_t mqtt_mgr_start(void);
 

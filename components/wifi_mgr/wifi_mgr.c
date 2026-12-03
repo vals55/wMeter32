@@ -8,6 +8,8 @@
 #include "esp_event.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "settings.h"
 
 static const char *TAG = "wifi_mgr";
@@ -34,6 +36,34 @@ static bool s_gave_up;
 static void set_state(wifi_mgr_state_t st) {
     s_state = st;
     if (s_cb) s_cb(st, s_cb_arg);
+}
+
+/* Проверка более сильной точки с тем же SSID. Отдельная задача: скан блокирующий, в esp_timer ему не место */
+static void roam_task(void *arg) {
+    (void)arg;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(WIFI_ROAM_CHECK_S * 1000UL));
+        if (s_gave_up || s_state != WIFI_MGR_CONNECTED) continue;
+        wifi_ap_record_t cur;
+        if (esp_wifi_sta_get_ap_info(&cur) != ESP_OK || cur.rssi >= WIFI_ROAM_BELOW_RSSI) continue;
+
+        wifi_scan_config_t sc = { .ssid = cur.ssid, .show_hidden = false, .scan_type = WIFI_SCAN_TYPE_ACTIVE };
+        if (esp_wifi_scan_start(&sc, true) != ESP_OK) continue;
+        wifi_ap_record_t recs[8];
+        uint16_t n = sizeof(recs) / sizeof(recs[0]);
+        if (esp_wifi_scan_get_ap_records(&n, recs) != ESP_OK) {
+            esp_wifi_clear_ap_list();
+            continue;
+        }
+        int best = -128;
+        for (uint16_t i = 0; i < n; i++) {
+            if (memcmp(recs[i].bssid, cur.bssid, sizeof(cur.bssid)) != 0 && recs[i].rssi > best) best = recs[i].rssi;
+        }
+        if (best >= cur.rssi + WIFI_ROAM_MARGIN_DB) {
+            ESP_LOGW(TAG, "stronger AP found: %d dBm vs current %d dBm, reconnecting", best, (int)cur.rssi);
+            esp_wifi_disconnect();      /* дальше сработает обычное переподключение с выбором сильнейшей */
+        }
+    }
 }
 
 static void retry_timer_cb(void *arg) {
@@ -170,6 +200,9 @@ esp_err_t wifi_mgr_start(wifi_mgr_cb_t cb, void *arg) {
         esp_err_t pe = esp_wifi_set_max_tx_power(WIFI_TX_POWER_STA);
         if (pe != ESP_OK) {
             ESP_LOGW(TAG, "set_max_tx_power failed: %s", esp_err_to_name(pe));
+        }
+        if (!cfg->wifi_bssid_set && xTaskCreate(roam_task, "wifi_roam", 3584, NULL, 2, NULL) != pdPASS) {
+            ESP_LOGW(TAG, "roam task not started");
         }
         int8_t p = 0;
         if (esp_wifi_get_max_tx_power(&p) == ESP_OK) {

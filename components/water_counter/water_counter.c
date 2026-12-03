@@ -22,6 +22,7 @@ static uint32_t s_lpp;
 static uint32_t s_session_l;
 static uint32_t s_base_l;
 static bool s_restored;
+static bool s_provisional;          /* base из запасных показаний, не подтвержден */
 static bool s_dirty;
 static bool s_started;
 static uint32_t s_last_total = UINT32_MAX;
@@ -88,6 +89,7 @@ esp_err_t water_counter_get(water_counter_data_t *out) {
     out->base_l = s_base_l;
     out->pulses = s_fsm.pulses;
     out->restored = s_restored;
+    out->provisional = s_provisional;
     out->contact_closed = s_fsm.stable;
     out->armed = s_fsm.armed;
     out->flow_lpm = flow_now_locked(now);
@@ -106,6 +108,31 @@ esp_err_t water_counter_restore(uint32_t liters) {
         return ESP_ERR_INVALID_ARG;
     }
     esp_err_t e = ESP_OK;
+    bool replaced = false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_restored && !s_provisional) {
+        e = ESP_ERR_INVALID_STATE;
+    } else if ((uint64_t)liters + s_session_l > UINT32_MAX) {
+        e = ESP_ERR_INVALID_ARG;
+    } else {
+        replaced = s_restored;              /* заменяем предварительное значение */
+        s_base_l = liters;
+        s_restored = true;
+        s_provisional = false;
+        s_dirty = true;
+    }
+    xSemaphoreGive(s_lock);
+    if (e == ESP_OK) {
+        ESP_LOGI(TAG, "restored%s: base=%lu L", replaced ? " (replaced fallback)" : "", (unsigned long)liters);
+    }
+    return e;
+}
+
+esp_err_t water_counter_restore_fallback(uint32_t liters) {
+    if (!s_started) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t e = ESP_OK;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (s_restored) {
         e = ESP_ERR_INVALID_STATE;
@@ -114,11 +141,30 @@ esp_err_t water_counter_restore(uint32_t liters) {
     } else {
         s_base_l = liters;
         s_restored = true;
+        s_provisional = true;
         s_dirty = true;
     }
     xSemaphoreGive(s_lock);
     if (e == ESP_OK) {
-        ESP_LOGI(TAG, "restored: base=%lu L", (unsigned long)liters);
+        ESP_LOGW(TAG, "fallback base=%lu L (provisional)", (unsigned long)liters);
+    }
+    return e;
+}
+
+esp_err_t water_counter_confirm(void) {
+    if (!s_started) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t e = ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_restored && s_provisional) {
+        s_provisional = false;
+        s_dirty = true;                     /* уведомить и опубликовать */
+        e = ESP_OK;
+    }
+    xSemaphoreGive(s_lock);
+    if (e == ESP_OK) {
+        ESP_LOGW(TAG, "fallback base confirmed");
     }
     return e;
 }
@@ -131,6 +177,7 @@ esp_err_t water_counter_set_total_l(uint32_t liters) {
     s_base_l = liters;
     s_session_l = 0;
     s_restored = true;
+    s_provisional = false;
     s_dirty = true;
     xSemaphoreGive(s_lock);
     ESP_LOGI(TAG, "corrected: total=%lu L", (unsigned long)liters);
@@ -248,5 +295,5 @@ esp_err_t water_counter_start(const water_counter_cfg_t *cfg) {
     if (e != ESP_OK) {
         return e;
     }
-    return xTaskCreate(notify_task, "water", 3072, NULL, 4, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+    return xTaskCreate(notify_task, "water", 4096, NULL, 4, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }

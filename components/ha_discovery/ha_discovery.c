@@ -154,9 +154,22 @@ static const char *reset_reason_str(void) {
     }
 }
 
-/* Атрибуты сенсора RSSI: ip, mac, chip_id, reset_reason, uptime_s, heap_min */
+/* Минимальный остаток стека (байт за всё время работы) по задачам: stk_<имя>. Малое значение (< ~400) = стек пора увеличить.
+   sys_evt/esp_timer/tiT - системные задачи (в sys_evt выполняются обработчики событий Wi-Fi, в esp_timer - опрос геркона). */
+static const char *const STACK_TASKS[] = {
+    "main", "sys_evt", "esp_timer", "tiT", "mqtt_task", "mqtt_wd", "wifi_roam", "water", "ha", "stats", "display", "touch", "button", "httpd",
+};
+
+static void sb_stacks(sb_t *s) {
+    for (size_t i = 0; i < sizeof(STACK_TASKS) / sizeof(STACK_TASKS[0]); i++) {
+        TaskHandle_t h = xTaskGetHandle(STACK_TASKS[i]);
+        if (h) sb_add(s, "\"stk_%s\":%lu,", STACK_TASKS[i], (unsigned long)uxTaskGetStackHighWaterMark(h));
+    }
+}
+
+/* Атрибуты сенсора RSSI: ip, mac, chip_id, reset_reason, uptime_s, heap_min, stk_* */
 static void publish_rssi_attributes(void) {
-    char buf[320], t[256], ip[20], m[20];
+    char buf[700], t[256], ip[20], m[20];
     uint8_t mac[6];
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     snprintf(m, sizeof(m), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -169,6 +182,7 @@ static void publish_rssi_attributes(void) {
     sb_kv(&s, "reset_reason", reset_reason_str());
     sb_add(&s, "\"uptime_s\":%lu,", (unsigned long)(esp_timer_get_time() / 1000000LL));
     sb_add(&s, "\"heap_min\":%lu,", (unsigned long)esp_get_minimum_free_heap_size());
+    sb_stacks(&s);
     sb_trim_comma(&s);
     sb_add(&s, "}");
     if (s.len >= s.cap) return;
@@ -180,8 +194,8 @@ static void publish_rssi_attributes(void) {
 static void publish_liters(bool force) {
     char v[40], buf[96], t[256];
     water_counter_data_t d;
-    if (water_counter_get(&d) != ESP_OK || !d.restored) {
-        return;     /* пока не восстановлено - не публикуем, чтобы не затереть retained-значение */
+    if (water_counter_get(&d) != ESP_OK || !d.restored || d.provisional) {
+        return;     /* пока не восстановлено или значение предварительное - не публикуем, чтобы не затереть retained-значение */
     }
     if (!force && s_pub_have && d.total_l == s_pub_liters) {
         return;
@@ -395,6 +409,12 @@ static void on_ota_state(bool active) {
 
 static void handle_ota_command(const char *val) {
     if (strcmp(val, "PRESS") != 0) return;
+    water_counter_data_t wd;
+    if (water_counter_get(&wd) != ESP_OK || !wd.restored || wd.provisional) {
+        /* перезагрузка после OTA при неподтвержденном значении может потерять счет */
+        ESP_LOGW(TAG, "ota refused: counter is not restored/confirmed yet, try again in a minute");
+        return;
+    }
     esp_err_t e = ota_update_start();
     ESP_LOGI(TAG, "ota start -> %s", esp_err_to_name(e));
 }
@@ -535,45 +555,81 @@ static void on_message(const char *topic, const char *data, int len) {
     handle_command(id, data);
 }
 
-/* Запасной вариант: если после подключения к MQTT retained-значение не пришло (первый запуск или оно
- * удалено), берём начальные показания из настроек. Отсчёт идёт от подключения к брокеру, а не от старта МК:
- * при недоступной сети счёт идёт в RAM и позже складывается с retained-значением,
- * а начальные значения не затирают сохранённые. */
-#define RESTORE_WAIT_US (15ULL * 1000000ULL)
+/* Запасной вариант: если retained-значение не пришло (первый запуск или оно удалено), берем начальные показания
+ * из настроек. Чтобы не принять за "нет значения" обрыв связи, отсчет начинается только после SUBACK на подписку
+ * атрибутов и сбрасывается при потере соединения. Порядок:
+ *   1) SUBACK -> ждем RESTORE_WAIT_US (retained приходит сразу за SUBACK);
+ *   2) значение не пришло -> base = initial_liters, но предварительно (provisional, не публикуется);
+ *   3) еще RESTORE_CONFIRM_WAIT_US при живом соединении -> значение подтверждается и публикуется.
+ * Пока значение предварительное, пришедшее retained-значение заменяет его (см. water_counter_restore). */
+#define RESTORE_WAIT_US         (5ULL * 1000000ULL)
+#define RESTORE_CONFIRM_WAIT_US (10ULL * 1000000ULL)
 
 static esp_timer_handle_t s_restore_tm;
+static volatile uint8_t s_fb_stage;     /* 0 - ждем retained, 1 - предварительное значение применено */
+static int s_sub_id = -1;               /* msg_id подписки на атрибуты, -1 - нет */
 
-static void restore_initial_cb(void *arg) {
+static void restore_timer_cb(void *arg) {
     (void)arg;
-    /* для уже восстановленного счётчика вернёт ESP_ERR_INVALID_STATE - это нормально */
-    water_counter_restore(settings_get()->initial_liters);
+    if (!mqtt_mgr_is_connected()) {
+        s_fb_stage = 0;
+        return;
+    }
+    if (s_fb_stage == 0) {
+        /* для уже восстановленного счетчика вернет ESP_ERR_INVALID_STATE - это нормально */
+        water_counter_restore_fallback(settings_get()->initial_liters);
+        s_fb_stage = 1;
+        esp_timer_start_once(s_restore_tm, RESTORE_CONFIRM_WAIT_US);
+    } else {
+        water_counter_confirm();
+        s_fb_stage = 0;
+    }
 }
 
-static void arm_restore_fallback(void) {
+static void restore_timer_stop(void) {
+    if (s_restore_tm) {
+        esp_timer_stop(s_restore_tm);
+    }
+    s_fb_stage = 0;
+}
+
+static void restore_timer_arm(void) {
     if (!s_restore_tm) {
-        const esp_timer_create_args_t ta = { .callback = restore_initial_cb, .name = "water_fb" };
+        const esp_timer_create_args_t ta = { .callback = restore_timer_cb, .name = "water_fb" };
         if (esp_timer_create(&ta, &s_restore_tm) != ESP_OK) {
             return;
         }
     }
-    esp_timer_stop(s_restore_tm);               /* при повторном подключении отсчёт заново */
+    restore_timer_stop();
     esp_timer_start_once(s_restore_tm, RESTORE_WAIT_US);
+}
+
+static void on_subscribed(int msg_id) {
+    if (msg_id >= 0 && msg_id == s_sub_id) {
+        s_sub_id = -1;
+        restore_timer_arm();
+    }
+}
+
+static void on_disconnected(void) {
+    restore_timer_stop();
+    s_sub_id = -1;
 }
 
 static void on_connected(void) {
     char t[256];
+    restore_timer_stop();
     snprintf(t, sizeof(t), "%s/+/set", mqtt_mgr_base_topic());
     mqtt_mgr_subscribe(t, 1);
     snprintf(t, sizeof(t), "%s/%s/attributes", mqtt_mgr_base_topic(), i_water);
-    mqtt_mgr_subscribe(t, 1);
+    s_sub_id = mqtt_mgr_subscribe(t, 1);
     if (settings_get()->mqtt_auto_discovery) {
         publish_all_discovery();
     }
     s_pub_have = false;
     s_flow_have = false;
-    publish_all_states();   /* без восстановленного значения литры пропускаются */
+    publish_all_states();   /* без подтвержденного значения литры пропускаются */
     publish_ota_state();
-    arm_restore_fallback();
 }
 
 /* ---------- Счётчик и периодическая диагностика ---------- */
@@ -581,7 +637,7 @@ static void on_connected(void) {
 /* Вызывается из задачи счётчика при изменении литров, расхода или коррекции */
 static void on_water(const water_counter_data_t *d, void *arg) {
     (void)arg;
-    if (!d->restored || !mqtt_mgr_is_connected()) {
+    if (!d->restored || d->provisional || !mqtt_mgr_is_connected()) {
         return;
     }
     publish_liters(false);      /* литры: только если изменились */
@@ -601,10 +657,11 @@ static void ha_task(void *arg) {
 
 esp_err_t ha_discovery_start(void) {
     mqtt_mgr_set_callbacks(on_connected, on_message);
+    mqtt_mgr_set_link_callbacks(on_subscribed, on_disconnected);
     if (settings_get()->mqtt_host[0] == '\0') {
         return ESP_OK;
     }
     water_counter_set_callback(on_water, NULL);
     ota_update_set_state_cb(on_ota_state);
-    return xTaskCreate(ha_task, "ha", 5120, NULL, 3, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+    return xTaskCreate(ha_task, "ha", 6144, NULL, 3, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }

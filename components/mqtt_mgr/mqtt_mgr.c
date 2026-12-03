@@ -32,10 +32,17 @@ static char s_base[128];
 static char s_status[160];
 static mqtt_mgr_connected_cb_t s_on_connected;
 static mqtt_mgr_message_cb_t s_on_message;
+static mqtt_mgr_subscribed_cb_t s_on_subscribed;
+static mqtt_mgr_disconnected_cb_t s_on_disconnected;
 
 void mqtt_mgr_set_callbacks(mqtt_mgr_connected_cb_t on_connected, mqtt_mgr_message_cb_t on_message) {
     s_on_connected = on_connected;
     s_on_message = on_message;
+}
+
+void mqtt_mgr_set_link_callbacks(mqtt_mgr_subscribed_cb_t on_subscribed, mqtt_mgr_disconnected_cb_t on_disconnected) {
+    s_on_subscribed = on_subscribed;
+    s_on_disconnected = on_disconnected;
 }
 
 /* префикс из настроек без хвостовых '/' */
@@ -104,6 +111,11 @@ static void event_handler(void *arg, esp_event_base_t base, int32_t id, void *da
     case MQTT_EVENT_DISCONNECTED:
         s_connected = false;
         ESP_LOGW(TAG, "disconnected");
+        if (s_on_disconnected) s_on_disconnected();
+        break;
+    case MQTT_EVENT_SUBSCRIBED:
+        s_alive_ms = now_ms();
+        if (s_on_subscribed) s_on_subscribed(ev->msg_id);
         break;
     case MQTT_EVENT_PUBLISHED:
         s_alive_ms = now_ms();
@@ -143,11 +155,12 @@ static void watchdog_task(void *arg) {
             last_hb = now;
             mqtt_mgr_publish(s_status, "online", 1, true);
         }
-        uint32_t age = now - s_alive_ms;
-        if (age < MQTT_ALIVE_MAX_MS) continue;
+        int32_t age = (int32_t)(now - s_alive_ms);      /* со знаком: s_alive_ms обновляется из задачи MQTT и может быть новее now */
+        if (age < (int32_t)MQTT_ALIVE_MAX_MS) continue;
         ESP_LOGW(TAG, "no broker activity for %lu s, restarting client", (unsigned long)(age / 1000));
         s_alive_ms = now;
         s_connected = false;
+        if (s_on_disconnected) s_on_disconnected();
         esp_mqtt_client_stop(s_client);
         esp_mqtt_client_start(s_client);
     }
@@ -189,7 +202,7 @@ esp_err_t mqtt_mgr_start(void) {
         return e;
     }
     s_alive_ms = now_ms();
-    if (xTaskCreate(watchdog_task, "mqtt_wd", 3072, NULL, 3, NULL) != pdPASS) {
+    if (xTaskCreate(watchdog_task, "mqtt_wd", 4096, NULL, 3, NULL) != pdPASS) {
         ESP_LOGW(TAG, "watchdog task create failed");
     }
     ESP_LOGI(TAG, "connecting to %s:%u", c->mqtt_host, (unsigned)c->mqtt_port);

@@ -26,13 +26,16 @@ static char s_body[640];
 static int build_json(char *out, size_t n) {
     const settings_t *c = settings_get();
     water_counter_data_t d = { 0 };
-    bool ok = water_counter_get(&d) == ESP_OK && d.restored;
+    bool ok = water_counter_get(&d) == ESP_OK && d.restored && !d.provisional;
     time_t ts = ntp_sync_is_synced() ? time(NULL) : 0;
 
     int o = snprintf(out, n,
         "{\"device\":\"%s\",\"fw\":\"%s\",\"ts\":%lld,\"uptime_s\":%lld,\"rssi\":%d,",
         c->hostname, FIRMWARE_VERSION, (long long)ts,
         (long long)(esp_timer_get_time() / 1000000), wifi_mgr_rssi());
+    if (o < 0 || o >= (int)n) {
+        return -1;      /* иначе n - o ниже станет огромным */
+    }
     if (ok) {
         o += snprintf(out + o, n - o,
             "\"total_m3\":%lu.%03lu,\"liters\":%lu,\"flow_lpm\":%.1f,\"pulses\":%lu,\"liters_per_pulse\":%lu}",
